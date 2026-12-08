@@ -1,0 +1,19 @@
+'use strict';
+const CLIENT='55113038369-e5jkcs3a1g4sbc9uq9vonnfna4oou0l5.apps.googleusercontent.com';
+const SCOPE='https://www.googleapis.com/auth/drive.appdata';
+const NAME='AURUM-GERAETETEST-NUR-KUENSTLICH.json';
+const status=document.getElementById('status');
+let token=null, base=null, busy=false;
+async function req(url,options={}) {if(!token) throw Error('Bitte zuerst anmelden.');const r=await fetch(url,{...options,headers:{...options.headers,Authorization:`Bearer ${token}`}});if(!r.ok) throw Error(`Google Drive antwortet mit Fehler ${r.status}.`);return r;}
+async function list(){
+ const q=encodeURIComponent(`name = '${NAME}' and trashed = false`), all=[];let page;
+ do{const suffix=page?`&pageToken=${encodeURIComponent(page)}`:'';const r=await (await req(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=nextPageToken,files(id)&pageSize=100${suffix}`)).json();all.push(...(r.files||[]));page=r.nextPageToken;}while(page);
+ return Promise.all(all.map(async f=>{if(!/^[\w-]+$/.test(f.id))throw Error('Ungültige Testdatei-ID.');return (await req(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`)).json();}));
+}
+async function create(item){const boundary='aurum-device-test-boundary';const body=new Blob([`--${boundary}\r\nContent-Type: application/json\r\n\r\n`,JSON.stringify({name:NAME,parents:['appDataFolder']}),`\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n`,JSON.stringify(item),`\r\n--${boundary}--\r\n`]);await req('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',{method:'POST',headers:{'Content-Type':`multipart/related; boundary=${boundary}`},body});}
+function safeRun(fn){return async()=>{if(busy)return;busy=true;try{await fn();}catch(e){status.textContent=e.message;}finally{busy=false;}};}
+document.getElementById('login').onclick=()=>{if(!window.google?.accounts?.oauth2){status.textContent='Google-Anmeldung konnte nicht geladen werden.';return;}google.accounts.oauth2.initTokenClient({client_id:CLIENT,scope:SCOPE,callback:r=>{token=r.access_token||null;status.textContent=token?'Angemeldet.':'Anmeldung fehlgeschlagen.';},error_callback:()=>{status.textContent='Anmeldung fehlgeschlagen.';}}).requestAccessToken();};
+document.getElementById('base').onclick=safeRun(async()=>{const test=crypto.randomUUID();await create({test,id:crypto.randomUUID(),parent:null,value:'TEST-AUSGANG'});status.textContent=`Ausgangsstand erstellt. Testcode: ${test}. Bitte diesen Code auf beiden Geräten verwenden.`;});
+document.getElementById('read').onclick=safeRun(async()=>{const code=prompt('Testcode vom Ausgangsstand eingeben:');if(!code)return;if(!/^[0-9a-f-]{36}$/i.test(code))throw Error('Ungültiger Testcode.');const rows=(await list()).filter(x=>x.test===code && x.parent===null && x.value==='TEST-AUSGANG');if(rows.length!==1)throw Error('Ausgangsstand nicht eindeutig gefunden.');base=rows[0];status.textContent='Ausgangsstand geladen. Jetzt auf diesem Gerät die passende Teständerung speichern.';});
+for(const [id,value] of [['pc','TEST-PC'],['phone','TEST-IPHONE']]) document.getElementById(id).onclick=safeRun(async()=>{if(!base)throw Error('Zuerst auf diesem Gerät den Ausgangsstand laden.');await create({test:base.test,id:crypto.randomUUID(),parent:base.id,value});status.textContent=`${value} gespeichert. Auf dem anderen Gerät ebenfalls die Teständerung speichern.`;});
+document.getElementById('check').onclick=safeRun(async()=>{if(!base)throw Error('Zuerst den Ausgangsstand laden.');const children=(await list()).filter(x=>x.test===base.test && x.parent===base.id);const pc=children.filter(x=>x.value==='TEST-PC'),phone=children.filter(x=>x.value==='TEST-IPHONE');if(pc.length!==1||phone.length!==1||children.length!==2)throw Error(`Konflikt noch nicht eindeutig: ${pc.length} PC-Stand und ${phone.length} iPhone-Stand gefunden.`);status.textContent='Test bestanden: Beide Geräteänderungen sind erhalten und der Konflikt wurde erkannt.';});
